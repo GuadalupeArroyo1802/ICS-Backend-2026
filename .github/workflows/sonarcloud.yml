@@ -1,0 +1,86 @@
+# Workflow independiente de deploy.yml: el despliegue NO depende de este analisis.
+# Corre las pruebas por segunda vez para medir cobertura (costo aceptado).
+
+name: SonarQube Cloud - Analisis de calidad
+
+on:
+  push:
+    branches: [development, main]
+  pull_request:
+    branches: [development, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  SOLUTION_PATH: 'Dsw2025Tpi.sln'
+  SONAR_PROJECT_KEY: 'GuadalupeArroyo1802_ICS-Backend-2026'
+  SONAR_ORGANIZATION: 'guadalupearroyo1802'
+
+jobs:
+  sonar:
+    name: Analisis estatico y cobertura
+    # No correr en PRs de forks: GitHub no les entrega los secretos
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el codigo (historial completo)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Instalar .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Instalar Java (lo necesita el scanner)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - name: Instalar SonarScanner para .NET
+        run: dotnet tool install dotnet-sonarscanner --tool-path ./.sonar/scanner
+
+      - name: Iniciar analisis (begin)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          ./.sonar/scanner/dotnet-sonarscanner begin \
+            /k:"${{ env.SONAR_PROJECT_KEY }}" \
+            /o:"${{ env.SONAR_ORGANIZATION }}" \
+            /d:sonar.token="${{ secrets.SONAR_TOKEN }}" \
+            /d:sonar.host.url="https://sonarcloud.io" \
+            /d:sonar.cs.opencover.reportsPaths="**/TestResults/**/coverage.opencover.xml" \
+            /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**"
+
+      - name: Restaurar y compilar
+        run: |
+          dotnet restore ${{ env.SOLUTION_PATH }}
+          dotnet build ${{ env.SOLUTION_PATH }} --no-restore --no-incremental --configuration Release
+
+      - name: Ejecutar pruebas con cobertura (OpenCover)
+        run: |
+          dotnet test ${{ env.SOLUTION_PATH }} --no-build --configuration Release \
+            --collect:"XPlat Code Coverage" \
+            --results-directory ./TestResults \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+
+      - name: Finalizar y publicar analisis (end)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          ./.sonar/scanner/dotnet-sonarscanner end \
+            /d:sonar.token="${{ secrets.SONAR_TOKEN }}"
+
+
+
+
+
+
